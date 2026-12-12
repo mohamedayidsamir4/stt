@@ -1,0 +1,40 @@
+<!doctype html><meta charset=utf-8><title>QwenCleo · Speech lab</title>
+<style>body{max-width:780px;margin:6vh auto;background:#10232d;color:#eef6fa;font:17px system-ui;padding:20px}button,input,select{padding:10px;margin:5px;border:0;border-radius:6px}button{background:#7be4c4;cursor:pointer}article{background:#203945;padding:18px;border-radius:12px;margin:20px 0}pre{height:170px;overflow:auto;white-space:pre-wrap}p{font-size:23px}small{color:#7be4c4}</style>
+<small>EGYPTIAN ARABIC / ASR LAB</small><h1>QwenCleo</h1>
+<select><option>Original</option><option disabled>Fine-tuned · unavailable</option></select>
+<select id=rate><option value=8000>8 kHz · telephone</option><option value=24000>24 kHz</option></select>
+<select id=mode><option value=.5>Incremental · 500 ms</option><option value=.25>Incremental · 250 ms</option><option value=1>Incremental · 1 s</option><option value=2>Incremental · 2 s</option><option value=0>Offline</option></select>
+<select id=frame><option>20</option><option>40</option><option>100</option><option>200</option></select> ms frames
+<article><input type=file id=file accept=".wav,.flac"><button id=replay>Replay file</button><br>
+<button id=mic>Microphone</button><button id=stopBtn>Stop</button> 60 s maximum<br>
+<audio id=player controls></audio><br><input id=ref placeholder="Optional reference" dir=auto></article>
+<small>PARTIAL</small><p dir=auto id=partial></p><small>FINAL</small><p dir=auto id=result></p><div id=metrics></div><pre id=events></pre>
+<script>
+const log=s=>{events.textContent+=new Date().toISOString().slice(11,23)+' '+s+'\n';events.scrollTop=events.scrollHeight}
+async function start(live){
+ mic.disabled=replay.disabled=true
+ let hz=+rate.value,chunk=+mode.value,step=+frame.value*hz/1000,ctx=new AudioContext({sampleRate:hz}),ws=new WebSocket('ws://'+location.host+'/asr'),track,node,rec,buf=[],ended=false,t
+ const reset=()=>{mic.disabled=replay.disabled=false;track?.getTracks().forEach(x=>x.stop());ctx.close()}
+ ws.onclose=e=>{reset();log('Closed '+e.code)}
+ ws.onmessage=e=>{let d=JSON.parse(e.data);(d.final?result:partial).textContent=d.text;metrics.textContent='Audio '+d.audio.toFixed(2)+' s · processing '+d.ms+' ms '+(d.WER==null?'':'WER '+d.WER.toFixed(3)+' CER '+d.CER.toFixed(3));log((d.final?'Final ':'Received ')+d.audio+' '+d.text)}
+ await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=no})
+ ws.send(JSON.stringify({hz,chunk,ref:ref.value}));partial.textContent=result.textContent=events.textContent=''
+ const send=a=>ws.send(Int16Array.from(a,x=>Math.max(-32768,Math.min(32767,Math.round(x*32768)))))
+ const finish=()=>{if(ended)return;ended=true;node?.disconnect();if(rec?.state==='recording')rec.stop();track?.getTracks().forEach(x=>x.stop());if(buf.length)send(buf);ws.send(new ArrayBuffer(0))}
+ stopBtn.onclick=finish
+ try{
+ if(live){
+ track=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}});rec=new MediaRecorder(track);rec.ondataavailable=e=>player.src=URL.createObjectURL(e.data);rec.start()
+ node=ctx.createScriptProcessor(256,1,1);ctx.createMediaStreamSource(track).connect(node);node.connect(ctx.destination)
+ node.onaudioprocess=e=>{if(ended)return;buf.push(...e.inputBuffer.getChannelData(0));while(buf.length>=step)send(buf.splice(0,step))}
+ setTimeout(finish,59000)
+ }else{
+ let f=file.files[0],a=await ctx.decodeAudioData(await f.arrayBuffer());if(a.duration>60)throw Error('Limit 60 s')
+ player.src=URL.createObjectURL(f);let x=new Float32Array(a.length)
+ for(let j=0;j<a.numberOfChannels;j++){let y=a.getChannelData(j);x.forEach((v,i)=>x[i]+=y[i]/a.numberOfChannels)}
+ t=performance.now();for(let i=0;i<x.length;i+=step){if(chunk)await new Promise(ok=>setTimeout(ok,t+Math.min(i+step,x.length)*1000/hz-performance.now()));if(ended)return;send(x.slice(i,i+step))}finish()
+ }
+ }catch(e){ws.close();log(e)}
+}
+mic.onclick=()=>start(true).catch(log);replay.onclick=()=>start(false).catch(log)
+</script>

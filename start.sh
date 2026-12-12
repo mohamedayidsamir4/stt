@@ -1,0 +1,2 @@
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 TOKENIZERS_PARALLELISM=false
+exec .venv/bin/python -u engine.py >logs/live 2>&1
