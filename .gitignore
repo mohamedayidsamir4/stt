@@ -16,3 +16,6 @@
 !/configs/tools.txt
 !/reports/
 !/reports/*.md
+
+!/TRAINING.md
+!/configs/qwencleo-train.conf

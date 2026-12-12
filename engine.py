@@ -6,7 +6,7 @@ if __name__=='__main__':
  from qwen_asr import Qwen3ASRModel
  import time
  start=time.monotonic()
- model=Qwen3ASRModel.LLM(model='models/original',gpu_memory_utilization=.68,max_model_len=4096,enforce_eager=True,max_new_tokens=128)
+ model=Qwen3ASRModel.LLM(model='models/original',gpu_memory_utilization=float(os.getenv('ASR_GPU_FRACTION','.33')),max_model_len=4096,enforce_eager=True,max_new_tokens=128)
  print('READY',time.monotonic()-start,flush=True)
  import runpy
  while True:
