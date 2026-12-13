@@ -1,7 +1,9 @@
 from bench import *
 import asyncio,websockets,random,os
 from pathlib import Path
-out=Path('evaluations/expanded');out.mkdir(exist_ok=True)
+tuned=os.getenv('ASR_MODEL')=='5025'
+port=18081 if tuned else 18080
+out=Path('evaluations/finetuned/5025' if tuned else 'evaluations/expanded');out.mkdir(exist_ok=True)
 a=json.load(open('configs/candidates.json'))
 rng=random.Random(222);rng.shuffle(a)
 rows=[]
@@ -14,10 +16,14 @@ for p in sorted(set(r['producer'] for r in a)):
   if len([t for t in rows if t['producer']==p])>=20:break
   if r not in rows:rows.append(r)
 rng.shuffle(rows)
+if tuned:
+ rows=json.load(open('evaluations/expanded/pairs.json'))
+ assert len(rows)==len(set(r['id'] for r in rows))==100
+ assert not set(r['id'] for r in rows).intersection(json.loads(l)[0] for l in open('training/data/train.jsonl'))
 json.dump(rows,open(out/'pairs.json','w'))
 async def one(r,h,c,ch):
  x=(codec(audio(r,h),c)*32768).astype('<i2')
- async with websockets.connect('ws://127.0.0.1:18080/asr',ping_timeout=120) as ws:
+ async with websockets.connect(f'ws://127.0.0.1:{port}/asr',ping_timeout=120) as ws:
   await ws.send(json.dumps(dict(hz=h,chunk=ch,ref=r['text'])))
   start=now();events=[];step=h//50 if ch else len(x)
   async def send():
@@ -42,4 +48,4 @@ async def main():
     r=todo.pop();d=await one(r,h,c,ch)
     with open(path,'a') as f:print(json.dumps(d,ensure_ascii=False),file=f)
   await asyncio.gather(*(worker() for _ in range(5 if ch else 1)))
-asyncio.run(main())
+if __name__=='__main__':asyncio.run(main())

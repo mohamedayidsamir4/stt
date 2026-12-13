@@ -1,40 +1,137 @@
-<!doctype html><meta charset=utf-8><title>QwenCleo · Speech lab</title>
-<style>body{max-width:780px;margin:6vh auto;background:#10232d;color:#eef6fa;font:17px system-ui;padding:20px}button,input,select{padding:10px;margin:5px;border:0;border-radius:6px}button{background:#7be4c4;cursor:pointer}article{background:#203945;padding:18px;border-radius:12px;margin:20px 0}pre{height:170px;overflow:auto;white-space:pre-wrap}p{font-size:23px}small{color:#7be4c4}</style>
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>QwenCleo · Speech lab</title>
+<style>
+*{box-sizing:border-box}body{max-width:900px;margin:4vh auto;background:#0e202a;color:#ecf7fa;font:16px system-ui;padding:16px}
+h1{margin:5px 0 16px}article,header{background:#193440;border:1px solid #30515e;border-radius:12px;padding:18px;margin:14px 0}
+header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between}
+input,select,button{padding:10px;border:1px solid #486671;border-radius:7px;background:#102732;color:white;font:inherit;max-width:100%}button{background:#70e1bf;color:#0b252b;cursor:pointer;font-weight:600}button:disabled,select:disabled{opacity:.5;cursor:default}
+small,label{color:#99cece}label select{display:block;margin-top:5px}input[type=radio]{accent-color:#70e1bf}fieldset{border:0;padding:0;margin:16px 0}fieldset label{display:inline-block;padding:10px;border:1px solid #456670;border-radius:8px;cursor:pointer}label:has(:checked){background:#235349;color:white;border-color:#70e1bf}
+p{font-size:23px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;margin:8px 0;min-height:36px}#partial{color:#9bc5cc}pre{max-height:165px;overflow:auto;white-space:pre-wrap}#stopBtn{background:#ffc3ac}#status{color:#9ceccf}audio{max-width:100%}progress,meter{accent-color:#70e1bf;width:110px}#gpu{font-variant-numeric:tabular-nums}
+</style>
 <small>EGYPTIAN ARABIC / ASR LAB</small><h1>QwenCleo</h1>
-<select><option>Original</option><option disabled>Fine-tuned · unavailable</option></select>
-<select id=rate><option value=8000>8 kHz · telephone</option><option value=24000>24 kHz</option></select>
-<select id=mode><option value=.5>Incremental · 500 ms</option><option value=.25>Incremental · 250 ms</option><option value=1>Incremental · 1 s</option><option value=2>Incremental · 2 s</option><option value=0>Offline</option></select>
-<select id=frame><option>20</option><option>40</option><option>100</option><option>200</option></select> ms frames
-<article><input type=file id=file accept=".wav,.flac"><button id=replay>Replay file</button><br>
-<button id=mic>Microphone</button><button id=stopBtn>Stop</button> 60 s maximum<br>
-<audio id=player controls></audio><br><input id=ref placeholder="Optional reference" dir=auto></article>
-<small>PARTIAL</small><p dir=auto id=partial></p><small>FINAL</small><p dir=auto id=result></p><div id=metrics></div><pre id=events></pre>
+<header><div><small>SERVER GPU · ALL PROCESSES</small><div id=gpu>Connecting…</div></div><div>GPU <progress id=util max=100></progress> <b id=loadText></b></div><div>VRAM <b id=vram></b></div></header>
+<article>
+<div class=row><label>Model<select id=checkpoint><option value=0>Original</option><option value=1>Fine-tuned · 5025</option></select></label>
+<label>Audio input<select id=rate><option value=8000>8 kHz · telephone</option><option value=24000>24 kHz</option></select></label></div>
+<label id=phoneRow><input type=checkbox id=phone checked> Telephone filter · 300–3400 Hz</label>
+<fieldset id=choice><label><input type=radio name=method checked id=liveMode> Streaming · live text</label> <label><input type=radio name=method id=offline> Offline · transcribe after Stop</label></fieldset>
+<div class=row id=settings><label>Decode interval<select id=mode><option value=1>1 second</option><option value=.5>500 ms</option><option value=.25>250 ms</option><option value=2>2 seconds</option></select></label>
+<label>Frame duration (ms)<select id=frame><option>20</option><option>40</option><option>100</option><option>200</option></select></label></div>
+<div style="margin:14px 0" class=row><button id=mic>Microphone</button><button disabled id=stopBtn>Stop</button><meter id=level max=1></meter><span id=timer>0.0 s</span></div>
+<div class=row><input type=file id=file accept=".wav,.flac"><button id=replay>Replay file</button></div>
+<div class=row style="margin-top:14px"><audio id=player controls></audio><a id=saveWave hidden style="color:#70e1bf">Save sent audio</a><input id=ref placeholder="Optional reference" dir=auto></div>
+</article>
+<div id=status role=status>Ready</div><small id=signal></small>
+<article><small>LIVE PARTIAL</small><p dir=auto id=partial></p><small>CONFIRMED TRANSCRIPT</small><p dir=auto id=result></p><div id=metrics></div></article>
+<details><summary>Event log</summary><pre id=events></pre></details>
 <script>
-const log=s=>{events.textContent+=new Date().toISOString().slice(11,23)+' '+s+'\n';events.scrollTop=events.scrollHeight}
-async function start(live){
- mic.disabled=replay.disabled=true
- let hz=+rate.value,chunk=+mode.value,step=+frame.value*hz/1000,ctx=new AudioContext({sampleRate:hz}),ws=new WebSocket('ws://'+location.host+'/asr'),track,node,rec,buf=[],ended=false,t
- const reset=()=>{mic.disabled=replay.disabled=false;track?.getTracks().forEach(x=>x.stop());ctx.close()}
- ws.onclose=e=>{reset();log('Closed '+e.code)}
- ws.onmessage=e=>{let d=JSON.parse(e.data);(d.final?result:partial).textContent=d.text;metrics.textContent='Audio '+d.audio.toFixed(2)+' s · processing '+d.ms+' ms '+(d.WER==null?'':'WER '+d.WER.toFixed(3)+' CER '+d.CER.toFixed(3));log((d.final?'Final ':'Received ')+d.audio+' '+d.text)}
- await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=no})
- ws.send(JSON.stringify({hz,chunk,ref:ref.value}));partial.textContent=result.textContent=events.textContent=''
- const send=a=>ws.send(Int16Array.from(a,x=>Math.max(-32768,Math.min(32767,Math.round(x*32768)))))
- const finish=()=>{if(ended)return;ended=true;node?.disconnect();if(rec?.state==='recording')rec.stop();track?.getTracks().forEach(x=>x.stop());if(buf.length)send(buf);ws.send(new ArrayBuffer(0))}
- stopBtn.onclick=finish
- try{
- if(live){
- track=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}});rec=new MediaRecorder(track);rec.ondataavailable=e=>player.src=URL.createObjectURL(e.data);rec.start()
- node=ctx.createScriptProcessor(256,1,1);ctx.createMediaStreamSource(track).connect(node);node.connect(ctx.destination)
- node.onaudioprocess=e=>{if(ended)return;buf.push(...e.inputBuffer.getChannelData(0));while(buf.length>=step)send(buf.splice(0,step))}
- setTimeout(finish,59000)
- }else{
- let f=file.files[0],a=await ctx.decodeAudioData(await f.arrayBuffer());if(a.duration>60)throw Error('Limit 60 s')
- player.src=URL.createObjectURL(f);let x=new Float32Array(a.length)
- for(let j=0;j<a.numberOfChannels;j++){let y=a.getChannelData(j);x.forEach((v,i)=>x[i]+=y[i]/a.numberOfChannels)}
- t=performance.now();for(let i=0;i<x.length;i+=step){if(chunk)await new Promise(ok=>setTimeout(ok,t+Math.min(i+step,x.length)*1000/hz-performance.now()));if(ended)return;send(x.slice(i,i+step))}finish()
- }
- }catch(e){ws.close();log(e)}
+const $=id=>document.getElementById(id)
+const log=s=>{events.textContent=(events.textContent+new Date().toISOString().slice(11,23)+' '+s+'\n').slice(-10000);events.scrollTop=events.scrollHeight}
+const statusText=$('status'),checkpoint=$('checkpoint')
+checkpoint.value='__LOCAL_MODEL__'
+choice.onchange=()=>{settings.style.display=offline.checked?'none':'flex';replay.textContent=offline.checked?'Transcribe file':'Replay file'}
+async function poll(){
+ try{let d=await (await fetch('/gpu',{cache:'no-store'})).json();gpu.textContent=d.name;util.value=d.load;loadText.textContent=d.load+'%';vram.textContent=d.used+' / '+d.total+' GiB'}
+ catch{gpu.textContent='Unavailable';loadText.textContent=vram.textContent='';util.removeAttribute('value')}
+ setTimeout(poll,1000)
 }
-mic.onclick=()=>start(true).catch(log);replay.onclick=()=>start(false).catch(log)
+poll()
+let lastURL
+rate.onchange=()=>phoneRow.hidden=rate.value!=='8000'
+// Cascaded Butterworth sections. Preserve delay state between transport frames.
+function section(freq,high,q){
+ const w=2*Math.PI*freq/8000,c=Math.cos(w),a=Math.sin(w)/(2*q)
+ const b=(1+(high?c:-c))/(2*(1+a)),b1=(high?-2:2)*b,a1=-2*c/(1+a),a2=(1-a)/(1+a)
+ let z1=0,z2=0
+ return x=>{const y=b*x+z1;z1=b1*x-a1*y+z2;z2=b*x-a2*y;return y}
+}
+function wav(parts,n,hz){
+ const h=new DataView(new ArrayBuffer(44))
+ for(const [offset,str] of [[0,'RIFF'],[8,'WAVEfmt '],[36,'data']])
+  for(let i=0;i<str.length;i++)h.setUint8(offset+i,str.charCodeAt(i))
+ for(const [i,v] of [[4,36+n*2],[16,16],[24,hz],[28,hz*2],[40,n*2]])h.setUint32(i,v,true)
+ for(const [i,v] of [[20,1],[22,1],[32,2],[34,16]])h.setUint16(i,v,true)
+ return new Blob([h,...parts],{type:'audio/wav'})
+}
+function playback(blob){if(lastURL)URL.revokeObjectURL(lastURL);player.src=lastURL=URL.createObjectURL(blob)}
+async function start(live){
+ const hz=+rate.value,chunk=offline.checked?0:+mode.value,step=hz*(chunk?+frame.value:200)/1000
+ const filtered=hz===8000&&phone.checked
+ const filters=filtered?[.5411961,1.306563].flatMap(q=>[section(300,true,q),section(3400,false,q)]):[]
+ const packets=[]
+ const controls=[phone,checkpoint,mic,replay,choice,rate,mode,frame,file,ref]
+ controls.forEach(e=>e.disabled=true)
+ let ctx,ws,track,node,ended=false,failed=false,buf=[],held=[],count=0,done=false,previous='',source
+ const fail=e=>{failed=true;statusText.textContent=e.message||String(e);log(statusText.textContent)}
+ const release=()=>{node?.disconnect();track?.getTracks().forEach(x=>x.stop());if(ctx&&ctx.state!=='closed')ctx.close()}
+ const reset=()=>{release();level.value=0;stopBtn.disabled=true;controls.forEach(e=>e.disabled=false)}
+ const send=a=>{if(ws.readyState!==1)throw Error('Connection lost');ws.send(a)}
+ const finish=async()=>{
+  if(ended)return
+  ended=true;stopBtn.disabled=true;release()
+  statusText.textContent='Transcribing…'
+  try{
+   if(buf.length)push(buf)
+   for(let a of held){while(ws.bufferedAmount>524288&&ws.readyState===1)await new Promise(r=>setTimeout(r,20));send(a)}
+   held=[];send(new ArrayBuffer(0))
+   playback(wav(packets,count,hz));packets.length=0
+   saveWave.href=lastURL;saveWave.download='asr-'+hz+(filtered?'-telephone':'')+'.wav'
+   saveWave.textContent='Save sent WAV · '+hz+' Hz'+(filtered?' · phone':'')
+   saveWave.hidden=false
+  }catch(e){fail(e);ws.close()}
+ }
+ function push(a){
+  const pcm=Int16Array.from(a,x=>{
+   for(const filter of filters)x=filter(x)
+   return Math.max(-32768,Math.min(32767,Math.round(x*32768)))
+  })
+  packets.push(pcm)
+  if(!chunk&&live)held.push(pcm);else send(pcm)
+  count+=pcm.length;timer.textContent=(count/hz).toFixed(1)+' s'
+  let peak=0;for(let x of pcm)peak=Math.max(peak,Math.abs(x));level.value=Math.min(1,peak/10000)
+ }
+ try{
+  if(!live&&!file.files.length)throw Error('Choose a WAV or FLAC file first.')
+  ctx=new AudioContext({sampleRate:hz});await ctx.resume()
+  if(ctx.sampleRate!==hz)throw Error('Browser did not provide the selected sample rate.')
+  partial.textContent=result.textContent=events.textContent=metrics.textContent=''
+  player.pause();player.removeAttribute('src');player.load();saveWave.hidden=true;statusText.textContent='Connecting…'
+  if(live)track=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}})
+  source=live?track.getAudioTracks()[0].getSettings().sampleRate:null
+  const label=()=>signal.textContent=(source?source+' Hz → ':'')+ctx.sampleRate+' Hz mono PCM16'+(filtered?' · 300–3400 Hz':'')+' → 16000 Hz ASR · '+step+' samples / '+step*2+' bytes per full packet'
+  label()
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/asr?model='+checkpoint.value)
+  ws.onclose=e=>{if(!failed&&!done)fail('Disconnected '+e.code+' '+e.reason);reset()}
+  ws.onmessage=e=>{
+   let d=JSON.parse(e.data)
+   if(d.commit){result.textContent+=(result.textContent?'\n':'')+d.commit;result.scrollTop=result.scrollHeight;log('Confirmed '+d.commit)}
+   if(d.final){done=true;result.textContent=d.text;result.scrollTop=result.scrollHeight;partial.textContent='';statusText.textContent=d.text?'Finished':'No speech detected';log('Final '+d.text)}
+   else if(d.text!==previous){partial.textContent=d.text;previous=d.text;if(d.text)log('Partial '+d.text)}
+   metrics.textContent='Received '+d.audio.toFixed(2)+' s · processing '+d.ms+' ms '+(d.WER==null?'':'WER '+d.WER.toFixed(3)+' CER '+d.CER.toFixed(3))
+  }
+  await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=()=>no(Error('Audio connection failed. Check the SSH tunnel.'))})
+  ws.send(JSON.stringify({hz,chunk,continuous:true,ref:ref.value}));log(signal.textContent)
+  if(live){
+
+   node=ctx.createScriptProcessor(256,1,1);ctx.createMediaStreamSource(track).connect(node);node.connect(ctx.destination)
+   node.onaudioprocess=e=>{if(ended||ws.readyState!==1)return;buf.push(...e.inputBuffer.getChannelData(0));while(buf.length>=step)push(buf.splice(0,step))}
+   statusText.textContent=chunk?'Listening · text is confirmed after pauses':'Recording locally · press Stop to transcribe'
+   stopBtn.onclick=finish;stopBtn.disabled=false
+  }else{
+   let f=file.files[0],a=await ctx.decodeAudioData(await f.arrayBuffer())
+   if(a.sampleRate!==hz)throw Error('File conversion failed')
+   let x=new Float32Array(a.length)
+   for(let j=0;j<a.numberOfChannels;j++){let y=a.getChannelData(j);x.forEach((v,i)=>x[i]+=y[i]/a.numberOfChannels)}
+   statusText.textContent=chunk?'Replaying…':'Transcribing…'
+   if(chunk){stopBtn.onclick=finish;stopBtn.disabled=false}
+   let t=performance.now()
+   for(let i=0;i<x.length;i+=step){
+    if(chunk)await new Promise(ok=>setTimeout(ok,t+Math.min(i+step,x.length)*1000/hz-performance.now()))
+    while(ws.bufferedAmount>524288&&ws.readyState===1)await new Promise(r=>setTimeout(r,20))
+    if(ended)return;push(x.slice(i,i+step))
+   }
+   await finish()
+  }
+ }catch(e){fail(e);if(ws)ws.close();reset()}
+}
+mic.onclick=()=>start(true);replay.onclick=()=>start(false)
 </script>
